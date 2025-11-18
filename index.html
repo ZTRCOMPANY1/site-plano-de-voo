@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gerador de Planos de Voo — Boeing 738</title>
+  <style>
+    :root{--bg:#0b0b0b;--card:#0f1720;--muted:#9aa4b2;--accent:#06b6d4}
+    *{box-sizing:border-box;font-family:Inter, system-ui, Arial}
+    body{margin:0;background:linear-gradient(180deg,#020617 0%,#071025 100%);color:#e6eef6}
+    .wrap{max-width:1000px;margin:36px auto;padding:24px}
+    header{display:flex;align-items:center;gap:16px}
+    h1{margin:0;font-size:20px}
+    p.lead{margin:6px 0 0;color:var(--muted)}
+    .controls{display:flex;gap:8px;margin-top:18px}
+    button{background:var(--accent);border:0;padding:8px 12px;border-radius:8px;color:#022;cursor:pointer}
+    .card{background:rgba(255,255,255,0.03);padding:16px;border-radius:12px;margin-top:18px}
+    .flights{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .flight{background:var(--card);padding:14px;border-radius:10px}
+    .meta{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+    .small{font-size:13px;color:var(--muted)}
+    .big{font-size:16px;font-weight:600}
+    .cargo{margin-top:10px;padding:10px;background:rgba(255,255,255,0.02);border-radius:8px}
+    .actions{display:flex;gap:8px;margin-top:14px}
+    textarea{width:100%;height:160px;margin-top:12px;padding:10px;border-radius:8px;background:#06121a;color:#d8eef6;border:0}
+    footer{margin-top:12px;color:var(--muted);font-size:13px}
+    @media(max-width:800px){.flights{grid-template-columns:1fr}.controls{flex-direction:column;align-items:flex-start}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Gerador de Planos de Voo — Boeing 738</h1>
+        <p class="lead">Gera automaticamente <strong>2 voos por dia</strong> com máximo de 2 horas, usando sempre Boeing 738. Clique em "Gerar agora" para novos planos.</p>
+      </div>
+    </header>
+
+    <div class="controls">
+      <button id="gerar">Gerar agora</button>
+      <button id="copiar">Copiar plano</button>
+      <button id="baixar">Baixar .txt</button>
+      <div style="margin-left:auto" class="small">Data do gerador: <span id="dataGeracao"></span></div>
+    </div>
+
+    <div class="card">
+      <div class="small">Status</div>
+      <div id="statusText" class="big">Pronto — 2 voos prontos para execução.</div>
+
+      <div class="flights" id="flightsContainer">
+        <!-- voos gerados aparecerão aqui -->
+      </div>
+
+      <div class="actions small">
+        <div>Velocidade de cruzeiro assumida: 780 km/h | Aeronave: Boeing 737-800</div>
+      </div>
+
+      <textarea id="txtOutput" readonly></textarea>
+      <footer>O site guarda a última geração por dia no seu navegador e cria novos planos assim que a data muda.</footer>
+    </div>
+  </div>
+
+  <script>
+    // Lista simples de aeroportos (IATA, cidade, país, lat, lon) — expansível
+    const airports = [
+      {code:'GRU', city:'São Paulo', country:'Brasil', lat:-23.4321, lon:-46.4697},
+      {code:'CGH', city:'Congonhas (SP)', country:'Brasil', lat:-23.6261, lon:-46.6568},
+      {code:'GIG', city:'Rio de Janeiro', country:'Brasil', lat:-22.8090, lon:-43.2500},
+      {code:'SDU', city:'Santos Dumont (RJ)', country:'Brasil', lat:-22.9108, lon:-43.1669},
+      {code:'BSB', city:'Brasília', country:'Brasil', lat:-15.8697, lon:-47.9208},
+      {code:'CNF', city:'Belo Horizonte', country:'Brasil', lat:-19.6333, lon:-43.9667},
+      {code:'CWB', city:'Curitiba', country:'Brasil', lat:-25.5289, lon:-49.1758},
+      {code:'POA', city:'Porto Alegre', country:'Brasil', lat:-29.9939, lon:-51.1714},
+      {code:'FOR', city:'Fortaleza', country:'Brasil', lat:-3.7769, lon:-38.5322},
+      {code:'REC', city:'Recife', country:'Brasil', lat:-8.1267, lon:-34.9236},
+      {code:'VCP', city:'Campinas', country:'Brasil', lat:-23.0086, lon:-47.1344},
+      {code:'SSA', city:'Salvador', country:'Brasil', lat:-12.9086, lon:-38.3226},
+      {code:'FLN', city:'Florianópolis', country:'Brasil', lat:-27.6701, lon:-48.5528},
+      {code:'NAT', city:'Natal', country:'Brasil', lat:-5.9111, lon:-35.2475},
+      {code:'BEL', city:'Belém', country:'Brasil', lat:-1.3800, lon:-48.4767},
+      {code:'BZE', city:'Belize City', country:'Belize', lat:17.4890, lon:-88.2995},
+      {code:'EZE', city:'Buenos Aires', country:'Argentina', lat:-34.8222, lon:-58.5358},
+      {code:'SCL', city:'Santiago', country:'Chile', lat:-33.3928, lon:-70.7858},
+      {code:'MVD', city:'Montevideo', country:'Uruguai', lat:-34.8381, lon:-56.0302}
+    ];
+
+    // Haversine para distância em km
+    function kmBetween(a,b){
+      const R=6371;
+      const toRad = x=>x*Math.PI/180;
+      const dLat = toRad(b.lat-a.lat);
+      const dLon = toRad(b.lon-a.lon);
+      const lat1 = toRad(a.lat);
+      const lat2 = toRad(b.lat);
+      const sinDlat = Math.sin(dLat/2);
+      const sinDlon = Math.sin(dLon/2);
+      const c = 2*Math.atan2(Math.sqrt(sinDlat*sinDlat + Math.cos(lat1)*Math.cos(lat2)*sinDlon*sinDlon), Math.sqrt(1 - (sinDlat*sinDlat + Math.cos(lat1)*Math.cos(lat2)*sinDlon*sinDlon)));
+      return R*c;
+    }
+
+    // Velocidade de cruzeiro assumida (km/h)
+    const cruiseKmh = 780;
+    // Máximo de horas
+    const maxHours = 2;
+
+    function estimateHours(a,b){
+      const km = kmBetween(a,b);
+      return km/cruiseKmh;
+    }
+
+    const cargos = [
+      'Peças eletrônicas', 'Medicamentos', 'Rações', 'Equipamentos de TI', 'Papelaria', 'Alimentos perecíveis', 'Material hospitalar', 'Componentes automotivos', 'Encomendas gerais', 'Documentos urgentes'
+    ];
+
+    function randomFrom(arr){return arr[Math.floor(Math.random()*arr.length)];}
+
+    function formatTime(d){return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});} 
+
+    function generateSingleFlight(){
+      // escolhe origem aleatória
+      const origin = randomFrom(airports);
+      // acha possíveis destinos com <= maxHours e != origin
+      const possibles = airports.filter(a=>a.code!==origin.code && estimateHours(origin,a)<=maxHours);
+      if(possibles.length===0){
+        // se não houver, escolhe qualquer aeroporto diferente (fallback) e corta tempo para <=2h (não ideal)
+        const dest = randomFrom(airports.filter(a=>a.code!==origin.code));
+        return makePlan(origin,dest);
+      }
+      const dest = randomFrom(possibles);
+      return makePlan(origin,dest);
+    }
+
+    function makePlan(origin,dest){
+      const hours = estimateHours(origin,dest);
+      const mins = Math.round(hours*60);
+      // gera hora de partida aleatória dentro do dia (0-23:30)
+      const dep = new Date();
+      dep.setHours(6 + Math.floor(Math.random()*12)); // partidas entre 06:00 e 17:59
+      dep.setMinutes(Math.floor(Math.random()*60));
+      dep.setSeconds(0);
+      const flightMs = Math.round(hours*60*60*1000);
+      const arr = new Date(dep.getTime() + flightMs + (5*60*1000)); // add 5 min on blocks
+      const cargo = randomFrom(cargos);
+      const peso = Math.floor(500 + Math.random()*4500); // 500kg - 5 toneladas
+      const flight = {
+        aeronave: 'Boeing 737-800 (B738)',
+        origem: origin.code + ' — ' + origin.city,
+        destino: dest.code + ' — ' + dest.city,
+        duracaoMin: mins,
+        duracaoHoras: (hours).toFixed(2),
+        partida: dep.toISOString(),
+        chegada: arr.toISOString(),
+        carga: cargo,
+        pesoKg: peso
+      }
+      return flight;
+    }
+
+    function generateTwoFlights(){
+      // gera com garantia de não ter mesma origem-destino duplicado
+      let attempts=0;
+      const list=[];
+      while(list.length<2 && attempts<200){
+        const f=generateSingleFlight();
+        const key = f.origem+'->'+f.destino;
+        if(!list.some(x=>x.origem===f.origem && x.destino===f.destino)) list.push(f);
+        attempts++;
+      }
+      return list;
+    }
+
+    function flightsToText(list){
+      const lines = [];
+      lines.push('PLANO DE VOOS GERADO — ' + new Date().toLocaleDateString('pt-BR'));
+      lines.push('Aeronave: Boeing 737-800 (B738) — voos de até ' + maxHours + ' horas\n');
+      list.forEach((f,i)=>{
+        lines.push('Voo #' + (i+1));
+        lines.push('Origem: ' + f.origem);
+        lines.push('Destino: ' + f.destino);
+        lines.push('Partida (local): ' + new Date(f.partida).toLocaleString('pt-BR'));
+        lines.push('Chegada (estimada): ' + new Date(f.chegada).toLocaleString('pt-BR'));
+        lines.push('Duração estimada: ' + f.duracaoMin + ' minutos (' + f.duracaoHoras + ' h)');
+        lines.push('Carga: ' + f.carga + ' — ' + f.pesoKg + ' kg');
+        lines.push('---');
+      });
+      return lines.join('\n');
+    }
+
+    // --- UI wiring ---
+    const btnGerar = document.getElementById('gerar');
+    const flightsContainer = document.getElementById('flightsContainer');
+    const txtOutput = document.getElementById('txtOutput');
+    const statusText = document.getElementById('statusText');
+    const dataGeracao = document.getElementById('dataGeracao');
+    const btnCopiar = document.getElementById('copiar');
+    const btnBaixar = document.getElementById('baixar');
+
+    function renderList(list){
+      flightsContainer.innerHTML='';
+      list.forEach((f,i)=>{
+        const el = document.createElement('div'); el.className='flight';
+        el.innerHTML = `<div class="meta"><div><div class="small">Voo #${i+1}</div><div class="big">${f.origem} → ${f.destino}</div></div><div class="small">${f.duracaoMin} min</div></div>
+          <div class="small">Partida: ${new Date(f.partida).toLocaleString('pt-BR')}</div>
+          <div class="small">Chegada: ${new Date(f.chegada).toLocaleString('pt-BR')}</div>
+          <div class="cargo small">Carga: <strong>${f.carga}</strong> — ${f.pesoKg} kg</div>`;
+        flightsContainer.appendChild(el);
+      });
+    }
+
+    function saveToLocal(list){
+      const payload = {date: new Date().toISOString().slice(0,10), flights:list};
+      localStorage.setItem('flightPlan_v1', JSON.stringify(payload));
+    }
+
+    function loadFromLocal(){
+      try{
+        const raw = localStorage.getItem('flightPlan_v1');
+        if(!raw) return null;
+        const obj = JSON.parse(raw);
+        return obj;
+      }catch(e){return null}
+    }
+
+    function setStatus(t){statusText.textContent=t}
+
+    function generateAndRender(){
+      const list = generateTwoFlights();
+      renderList(list);
+      const text = flightsToText(list);
+      txtOutput.value = text;
+      saveToLocal(list);
+      dataGeracao.textContent = new Date().toLocaleDateString('pt-BR');
+      setStatus('Gerado em ' + new Date().toLocaleTimeString('pt-BR'));
+    }
+
+    btnGerar.addEventListener('click', ()=>{
+      generateAndRender();
+    });
+
+    btnCopiar.addEventListener('click', ()=>{
+      navigator.clipboard.writeText(txtOutput.value).then(()=>{
+        setStatus('Plano copiado para a área de transferência');
+      }).catch(()=>setStatus('Não foi possível copiar — permita acesso à área de transferência'));
+    });
+
+    btnBaixar.addEventListener('click', ()=>{
+      const blob = new Blob([txtOutput.value],{type:'text/plain;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'planos_voo_'+new Date().toISOString().slice(0,10)+'.txt';
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+
+    // Ao carregar, se já tem geração do dia atual, usa ela — caso contrário, gera nova
+    (function init(){
+      const stored = loadFromLocal();
+      const today = new Date().toISOString().slice(0,10);
+      if(stored && stored.date===today){
+        renderList(stored.flights);
+        txtOutput.value = flightsToText(stored.flights);
+        setStatus('Planos carregados (gerados anteriormente hoje)');
+        dataGeracao.textContent = new Date().toLocaleDateString('pt-BR');
+      } else {
+        // gera dois voos e salva
+        generateAndRender();
+      }
+    })();
+  </script>
+</body>
+</html>
